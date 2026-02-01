@@ -1,0 +1,718 @@
+// UAE Cloud Accounting + POS + Inventory Management System
+// Database Schema - Production Ready
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================================================
+// AUTHENTICATION & USER MANAGEMENT
+// ============================================================================
+
+model User {
+  id            String    @id @default(cuid())
+  email         String    @unique
+  password      String
+  name          String
+  phone         String?
+  isActive      Boolean   @default(true)
+  roleId        String
+  role          Role      @relation(fields: [roleId], references: [id])
+  
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  
+  // Relations
+  sales         Sale[]
+  purchases     Purchase[]
+  journalEntries JournalEntry[]
+  
+  @@index([email])
+  @@index([roleId])
+}
+
+model Role {
+  id          String       @id @default(cuid())
+  name        String       @unique // Admin, Manager, Cashier, Accountant
+  description String?
+  users       User[]
+  permissions Permission[]
+  
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+}
+
+model Permission {
+  id          String   @id @default(cuid())
+  module      String   // sales, purchase, inventory, accounts, reports
+  action      String   // create, read, update, delete, approve
+  roleId      String
+  role        Role     @relation(fields: [roleId], references: [id])
+  
+  @@unique([roleId, module, action])
+  @@index([roleId])
+}
+
+// ============================================================================
+// COMPANY SETTINGS
+// ============================================================================
+
+model CompanySetting {
+  id                    String   @id @default(cuid())
+  companyName           String
+  companyNameArabic     String?
+  trn                   String   @unique // Tax Registration Number (UAE)
+  registrationNumber    String?
+  
+  // Address
+  address               String
+  city                  String
+  country               String   @default("UAE")
+  poBox                 String?
+  
+  // Contact
+  phone                 String
+  email                 String
+  website               String?
+  
+  // Financial Settings
+  baseCurrency          String   @default("AED")
+  financialYearStart    Int      @default(1) // Month (1-12)
+  financialYearEnd      Int      @default(12)
+  
+  // Tax Settings
+  vatEnabled            Boolean  @default(true)
+  defaultVatRate        Decimal  @default(5.00) @db.Decimal(5, 2)
+  
+  // Logo and Branding
+  logo                  String?
+  
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+  
+  @@index([trn])
+}
+
+// ============================================================================
+// CHART OF ACCOUNTS (Double Entry Accounting)
+// ============================================================================
+
+model Account {
+  id                String         @id @default(cuid())
+  code              String         @unique
+  name              String
+  nameArabic        String?
+  accountType       AccountType
+  parentId          String?
+  parent            Account?       @relation("AccountHierarchy", fields: [parentId], references: [id])
+  children          Account[]      @relation("AccountHierarchy")
+  
+  isActive          Boolean        @default(true)
+  description       String?
+  
+  // System accounts (auto-created, cannot be deleted)
+  isSystem          Boolean        @default(false)
+  
+  createdAt         DateTime       @default(now())
+  updatedAt         DateTime       @updatedAt
+  
+  // Relations
+  journalItems      JournalItem[]
+  
+  @@index([accountType])
+  @@index([parentId])
+  @@index([code])
+}
+
+enum AccountType {
+  ASSET              // 1000-1999
+  LIABILITY          // 2000-2999
+  EQUITY             // 3000-3999
+  REVENUE            // 4000-4999
+  EXPENSE            // 5000-5999
+  COST_OF_GOODS_SOLD // 6000-6999
+}
+
+model FinancialYear {
+  id           String   @id @default(cuid())
+  name         String   // FY 2025-26
+  startDate    DateTime
+  endDate      DateTime
+  isCurrent    Boolean  @default(false)
+  isClosed     Boolean  @default(false)
+  
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+  
+  @@index([isCurrent])
+}
+
+model JournalEntry {
+  id              String        @id @default(cuid())
+  entryNumber     String        @unique
+  entryDate       DateTime
+  referenceType   String?       // sale, purchase, payment, manual
+  referenceId     String?       // ID of sale/purchase/payment
+  description     String
+  
+  totalDebit      Decimal       @db.Decimal(15, 3)
+  totalCredit     Decimal       @db.Decimal(15, 3)
+  
+  isPosted        Boolean       @default(false)
+  postedAt        DateTime?
+  
+  createdById     String
+  createdBy       User          @relation(fields: [createdById], references: [id])
+  
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+  
+  // Relations
+  items           JournalItem[]
+  
+  @@index([entryDate])
+  @@index([referenceType, referenceId])
+  @@index([isPosted])
+}
+
+model JournalItem {
+  id              String        @id @default(cuid())
+  journalEntryId  String
+  journalEntry    JournalEntry  @relation(fields: [journalEntryId], references: [id], onDelete: Cascade)
+  
+  accountId       String
+  account         Account       @relation(fields: [accountId], references: [id])
+  
+  description     String?
+  debit           Decimal       @default(0) @db.Decimal(15, 3)
+  credit          Decimal       @default(0) @db.Decimal(15, 3)
+  
+  createdAt       DateTime      @default(now())
+  
+  @@index([journalEntryId])
+  @@index([accountId])
+}
+
+// ============================================================================
+// INVENTORY MANAGEMENT
+// ============================================================================
+
+model Category {
+  id          String    @id @default(cuid())
+  name        String
+  nameArabic  String?
+  description String?
+  parentId    String?
+  parent      Category? @relation("CategoryHierarchy", fields: [parentId], references: [id])
+  children    Category[] @relation("CategoryHierarchy")
+  
+  isActive    Boolean   @default(true)
+  
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  
+  // Relations
+  products    Product[]
+  
+  @@index([parentId])
+}
+
+model Product {
+  id                String      @id @default(cuid())
+  sku               String      @unique
+  barcode           String?     @unique
+  name              String
+  nameArabic        String?
+  description       String?
+  
+  categoryId        String?
+  category          Category?   @relation(fields: [categoryId], references: [id])
+  
+  // Pricing
+  costPrice         Decimal     @default(0) @db.Decimal(15, 3)
+  sellingPrice      Decimal     @db.Decimal(15, 3)
+  wholesalePrice    Decimal?    @db.Decimal(15, 3)
+  
+  // Tax
+  taxRateId         String?
+  taxRate           TaxRate?    @relation(fields: [taxRateId], references: [id])
+  isTaxInclusive    Boolean     @default(false)
+  
+  // Inventory
+  unit              String      @default("PCS") // PCS, KG, LITER, etc.
+  minStockLevel     Decimal?    @default(0) @db.Decimal(15, 3)
+  maxStockLevel     Decimal?    @db.Decimal(15, 3)
+  trackInventory    Boolean     @default(true)
+  
+  // Status
+  isActive          Boolean     @default(true)
+  
+  // Image
+  image             String?
+  
+  createdAt         DateTime    @default(now())
+  updatedAt         DateTime    @updatedAt
+  
+  // Relations
+  stockMovements    StockMovement[]
+  saleItems         SaleItem[]
+  purchaseItems     PurchaseItem[]
+  quotationItems    QuotationItem[]
+  
+  @@index([categoryId])
+  @@index([sku])
+  @@index([barcode])
+}
+
+model Warehouse {
+  id             String          @id @default(cuid())
+  name           String
+  nameArabic     String?
+  address        String?
+  phone          String?
+  isDefault      Boolean         @default(false)
+  isActive       Boolean         @default(true)
+  
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+  
+  // Relations
+  stockMovements StockMovement[]
+  sales          Sale[]
+  purchases      Purchase[]
+  
+  @@index([isDefault])
+}
+
+model StockMovement {
+  id              String          @id @default(cuid())
+  productId       String
+  product         Product         @relation(fields: [productId], references: [id])
+  
+  warehouseId     String
+  warehouse       Warehouse       @relation(fields: [warehouseId], references: [id])
+  
+  movementType    MovementType
+  quantity        Decimal         @db.Decimal(15, 3)
+  
+  // Reference to source document
+  referenceType   String?         // sale, purchase, adjustment, transfer
+  referenceId     String?
+  
+  remarks         String?
+  
+  // Stock before and after
+  stockBefore     Decimal         @db.Decimal(15, 3)
+  stockAfter      Decimal         @db.Decimal(15, 3)
+  
+  createdAt       DateTime        @default(now())
+  
+  @@index([productId, warehouseId])
+  @@index([movementType])
+  @@index([referenceType, referenceId])
+  @@index([createdAt])
+}
+
+enum MovementType {
+  IN             // Purchase, Stock adjustment increase
+  OUT            // Sale, Stock adjustment decrease
+  TRANSFER_IN    // Warehouse transfer in
+  TRANSFER_OUT   // Warehouse transfer out
+}
+
+// ============================================================================
+// TAX MANAGEMENT (UAE VAT)
+// ============================================================================
+
+model TaxRate {
+  id          String    @id @default(cuid())
+  name        String    // Standard VAT, Zero Rated, Exempt
+  rate        Decimal   @db.Decimal(5, 2) // 5.00 for UAE VAT
+  isDefault   Boolean   @default(false)
+  isActive    Boolean   @default(true)
+  
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  
+  // Relations
+  products    Product[]
+  
+  @@index([isDefault])
+}
+
+// ============================================================================
+// CUSTOMERS & VENDORS
+// ============================================================================
+
+model Customer {
+  id                String    @id @default(cuid())
+  code              String    @unique
+  name              String
+  nameArabic        String?
+  email             String?
+  phone             String
+  whatsapp          String?
+  
+  // Address
+  address           String?
+  city              String?
+  country           String    @default("UAE")
+  
+  // Business Details
+  trn               String?   // Tax Registration Number
+  creditLimit       Decimal?  @default(0) @db.Decimal(15, 3)
+  creditDays        Int?      @default(0)
+  
+  // Status
+  isActive          Boolean   @default(true)
+  
+  // Balance tracking
+  openingBalance    Decimal   @default(0) @db.Decimal(15, 3)
+  currentBalance    Decimal   @default(0) @db.Decimal(15, 3)
+  
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+  
+  // Relations
+  sales             Sale[]
+  payments          Payment[] @relation("CustomerPayments")
+  quotations        Quotation[]
+  
+  @@index([code])
+  @@index([phone])
+}
+
+model Vendor {
+  id                String     @id @default(cuid())
+  code              String     @unique
+  name              String
+  nameArabic        String?
+  email             String?
+  phone             String
+  
+  // Address
+  address           String?
+  city              String?
+  country           String     @default("UAE")
+  
+  // Business Details
+  trn               String?    // Tax Registration Number
+  creditDays        Int?       @default(0)
+  
+  // Status
+  isActive          Boolean    @default(true)
+  
+  // Balance tracking
+  openingBalance    Decimal    @default(0) @db.Decimal(15, 3)
+  currentBalance    Decimal    @default(0) @db.Decimal(15, 3)
+  
+  createdAt         DateTime   @default(now())
+  updatedAt         DateTime   @updatedAt
+  
+  // Relations
+  purchases         Purchase[]
+  payments          Payment[]  @relation("VendorPayments")
+  
+  @@index([code])
+  @@index([phone])
+}
+
+// ============================================================================
+// SALES MANAGEMENT
+// ============================================================================
+
+model Sale {
+  id                String       @id @default(cuid())
+  invoiceNumber     String       @unique
+  invoiceDate       DateTime
+  dueDate           DateTime?
+  
+  customerId        String?
+  customer          Customer?    @relation(fields: [customerId], references: [id])
+  
+  warehouseId       String
+  warehouse         Warehouse    @relation(fields: [warehouseId], references: [id])
+  
+  // Walk-in customer details (if no customer linked)
+  walkInCustomer    String?
+  walkInPhone       String?
+  
+  // Amounts
+  subtotal          Decimal      @db.Decimal(15, 3)
+  discountPercent   Decimal      @default(0) @db.Decimal(5, 2)
+  discountAmount    Decimal      @default(0) @db.Decimal(15, 3)
+  taxAmount         Decimal      @default(0) @db.Decimal(15, 3)
+  totalAmount       Decimal      @db.Decimal(15, 3)
+  
+  // Payment
+  paidAmount        Decimal      @default(0) @db.Decimal(15, 3)
+  balanceAmount     Decimal      @default(0) @db.Decimal(15, 3)
+  paymentStatus     PaymentStatus @default(UNPAID)
+  
+  // Notes
+  remarks           String?
+  termsAndConditions String?
+  
+  // Status
+  status            InvoiceStatus @default(DRAFT)
+  isReturn          Boolean      @default(false)
+  returnOfSaleId    String?      // If this is a return invoice
+  
+  // User tracking
+  createdById       String
+  createdBy         User         @relation(fields: [createdById], references: [id])
+  
+  createdAt         DateTime     @default(now())
+  updatedAt         DateTime     @updatedAt
+  
+  // Relations
+  items             SaleItem[]
+  payments          Payment[]
+  
+  @@index([invoiceDate])
+  @@index([customerId])
+  @@index([status])
+  @@index([paymentStatus])
+  @@index([createdById])
+}
+
+model SaleItem {
+  id              String   @id @default(cuid())
+  saleId          String
+  sale            Sale     @relation(fields: [saleId], references: [id], onDelete: Cascade)
+  
+  productId       String
+  product         Product  @relation(fields: [productId], references: [id])
+  
+  description     String?
+  quantity        Decimal  @db.Decimal(15, 3)
+  unitPrice       Decimal  @db.Decimal(15, 3)
+  
+  // Tax
+  taxRate         Decimal  @default(0) @db.Decimal(5, 2)
+  taxAmount       Decimal  @default(0) @db.Decimal(15, 3)
+  
+  // Discount
+  discountPercent Decimal  @default(0) @db.Decimal(5, 2)
+  discountAmount  Decimal  @default(0) @db.Decimal(15, 3)
+  
+  subtotal        Decimal  @db.Decimal(15, 3)
+  total           Decimal  @db.Decimal(15, 3)
+  
+  createdAt       DateTime @default(now())
+  
+  @@index([saleId])
+  @@index([productId])
+}
+
+model Quotation {
+  id                String          @id @default(cuid())
+  quotationNumber   String          @unique
+  quotationDate     DateTime
+  validUntil        DateTime
+  
+  customerId        String?
+  customer          Customer?       @relation(fields: [customerId], references: [id])
+  
+  // Walk-in customer details
+  walkInCustomer    String?
+  walkInPhone       String?
+  
+  // Amounts
+  subtotal          Decimal         @db.Decimal(15, 3)
+  discountPercent   Decimal         @default(0) @db.Decimal(5, 2)
+  discountAmount    Decimal         @default(0) @db.Decimal(15, 3)
+  taxAmount         Decimal         @default(0) @db.Decimal(15, 3)
+  totalAmount       Decimal         @db.Decimal(15, 3)
+  
+  remarks           String?
+  status            QuotationStatus @default(DRAFT)
+  
+  createdAt         DateTime        @default(now())
+  updatedAt         DateTime        @updatedAt
+  
+  // Relations
+  items             QuotationItem[]
+  
+  @@index([quotationDate])
+  @@index([customerId])
+  @@index([status])
+}
+
+model QuotationItem {
+  id              String     @id @default(cuid())
+  quotationId     String
+  quotation       Quotation  @relation(fields: [quotationId], references: [id], onDelete: Cascade)
+  
+  productId       String
+  product         Product    @relation(fields: [productId], references: [id])
+  
+  description     String?
+  quantity        Decimal    @db.Decimal(15, 3)
+  unitPrice       Decimal    @db.Decimal(15, 3)
+  taxRate         Decimal    @default(0) @db.Decimal(5, 2)
+  taxAmount       Decimal    @default(0) @db.Decimal(15, 3)
+  discountPercent Decimal    @default(0) @db.Decimal(5, 2)
+  discountAmount  Decimal    @default(0) @db.Decimal(15, 3)
+  subtotal        Decimal    @db.Decimal(15, 3)
+  total           Decimal    @db.Decimal(15, 3)
+  
+  createdAt       DateTime   @default(now())
+  
+  @@index([quotationId])
+  @@index([productId])
+}
+
+// ============================================================================
+// PURCHASE MANAGEMENT
+// ============================================================================
+
+model Purchase {
+  id                String          @id @default(cuid())
+  purchaseNumber    String          @unique
+  purchaseDate      DateTime
+  dueDate           DateTime?
+  
+  vendorId          String
+  vendor            Vendor          @relation(fields: [vendorId], references: [id])
+  
+  warehouseId       String
+  warehouse         Warehouse       @relation(fields: [warehouseId], references: [id])
+  
+  // Amounts
+  subtotal          Decimal         @db.Decimal(15, 3)
+  discountPercent   Decimal         @default(0) @db.Decimal(5, 2)
+  discountAmount    Decimal         @default(0) @db.Decimal(15, 3)
+  taxAmount         Decimal         @default(0) @db.Decimal(15, 3)
+  totalAmount       Decimal         @db.Decimal(15, 3)
+  
+  // Payment
+  paidAmount        Decimal         @default(0) @db.Decimal(15, 3)
+  balanceAmount     Decimal         @default(0) @db.Decimal(15, 3)
+  paymentStatus     PaymentStatus   @default(UNPAID)
+  
+  remarks           String?
+  status            InvoiceStatus   @default(DRAFT)
+  isReturn          Boolean         @default(false)
+  
+  createdById       String
+  createdBy         User            @relation(fields: [createdById], references: [id])
+  
+  createdAt         DateTime        @default(now())
+  updatedAt         DateTime        @updatedAt
+  
+  // Relations
+  items             PurchaseItem[]
+  payments          Payment[]
+  
+  @@index([purchaseDate])
+  @@index([vendorId])
+  @@index([status])
+  @@index([paymentStatus])
+}
+
+model PurchaseItem {
+  id              String    @id @default(cuid())
+  purchaseId      String
+  purchase        Purchase  @relation(fields: [purchaseId], references: [id], onDelete: Cascade)
+  
+  productId       String
+  product         Product   @relation(fields: [productId], references: [id])
+  
+  description     String?
+  quantity        Decimal   @db.Decimal(15, 3)
+  unitPrice       Decimal   @db.Decimal(15, 3)
+  taxRate         Decimal   @default(0) @db.Decimal(5, 2)
+  taxAmount       Decimal   @default(0) @db.Decimal(15, 3)
+  discountPercent Decimal   @default(0) @db.Decimal(5, 2)
+  discountAmount  Decimal   @default(0) @db.Decimal(15, 3)
+  subtotal        Decimal   @db.Decimal(15, 3)
+  total           Decimal   @db.Decimal(15, 3)
+  
+  createdAt       DateTime  @default(now())
+  
+  @@index([purchaseId])
+  @@index([productId])
+}
+
+// ============================================================================
+// PAYMENT MANAGEMENT
+// ============================================================================
+
+model Payment {
+  id              String        @id @default(cuid())
+  paymentNumber   String        @unique
+  paymentDate     DateTime
+  amount          Decimal       @db.Decimal(15, 3)
+  
+  paymentMode     PaymentMode
+  paymentType     PaymentType
+  
+  // For Sales
+  saleId          String?
+  sale            Sale?         @relation(fields: [saleId], references: [id])
+  customerId      String?
+  customer        Customer?     @relation("CustomerPayments", fields: [customerId], references: [id])
+  
+  // For Purchases
+  purchaseId      String?
+  purchase        Purchase?     @relation(fields: [purchaseId], references: [id])
+  vendorId        String?
+  vendor          Vendor?       @relation("VendorPayments", fields: [vendorId], references: [id])
+  
+  // Payment details
+  referenceNumber String?       // Check/Transfer reference
+  bankName        String?
+  remarks         String?
+  
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+  
+  @@index([paymentDate])
+  @@index([saleId])
+  @@index([purchaseId])
+  @@index([customerId])
+  @@index([vendorId])
+}
+
+// ============================================================================
+// ENUMS
+// ============================================================================
+
+enum InvoiceStatus {
+  DRAFT
+  CONFIRMED
+  CANCELLED
+}
+
+enum PaymentStatus {
+  UNPAID
+  PARTIAL
+  PAID
+}
+
+enum QuotationStatus {
+  DRAFT
+  SENT
+  ACCEPTED
+  REJECTED
+  EXPIRED
+}
+
+enum PaymentMode {
+  CASH
+  CARD
+  BANK_TRANSFER
+  CHEQUE
+  WALLET
+}
+
+enum PaymentType {
+  RECEIVED  // From customer
+  PAID      // To vendor
+}
